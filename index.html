@@ -1,1 +1,421 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Expense Tracker</title>
 
+    <!-- jsPDF for PDF -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+    <!-- SheetJS for Excel -->
+    <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+
+    <style>
+        body {
+            font-family: Poppins, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            padding: 20px;
+            transition: 0.3s;
+        }
+
+        :root {
+            --bg: #F7FAFC;
+            --card-bg: white;
+            --text: #2D3748;
+        }
+
+        .dark {
+            --bg: #1A202C;
+            --card-bg: #2D3748;
+            --text: #F7FAFC;
+        }
+
+        .card {
+            background: var(--card-bg);
+            padding: 20px;
+            margin-bottom: 20px;
+            border-radius: 10px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+        }
+
+        input, select {
+            width: 100%;
+            padding: 12px;
+            border-radius: 8px;
+            border: 1px solid #A0AEC0;
+            margin-bottom: 15px;
+            background: var(--bg);
+            color: var(--text);
+        }
+
+        button {
+            padding: 12px 14px;
+            border: none;
+            background: #5A67D8;
+            color: white;
+            border-radius: 8px;
+            cursor: pointer;
+        }
+
+        .add-btn { background: #48BB78; }
+        .edit-btn { background: #3182CE; padding:6px 10px; border-radius:6px; margin-left:10px; }
+
+        .theme-switch {
+            float: right;
+            padding: 10px;
+            background: #48BB78;
+            border-radius: 6px;
+            cursor: pointer;
+        }
+
+        .modal {
+            display: none; 
+            position: fixed;
+            left: 0; top: 0;
+            width: 100%; height: 100%;
+            background: rgba(0,0,0,0.6);
+            backdrop-filter: blur(3px);
+        }
+
+        .modal-content {
+            background: var(--card-bg);
+            width: 80%;
+            max-height: 90%;
+            overflow-y: auto;
+            margin: 5% auto;
+            padding: 20px;
+            border-radius: 12px;
+        }
+
+        .item-block {
+            padding: 15px;
+            background: #E2E8F0;
+            border-radius: 8px;
+            margin-top: 10px;
+        }
+    </style>
+</head>
+
+<body>
+
+<span class="theme-switch" onclick="toggleTheme()">🌙 Theme</span>
+<h2>💰 Credit – Debit Expense Tracker</h2>
+
+<!-- CREDIT -->
+<div class="card">
+    <h3>Add Credit</h3>
+    <input id="creditName" placeholder="Name">
+    <input type="date" id="creditDate">
+    <input type="number" id="creditAmount" placeholder="Credit Amount">
+    <button onclick="saveCredit()">Save Credit</button>
+</div>
+
+<!-- DEBIT -->
+<div class="card">
+    <h3>Add Debit</h3>
+    <input id="categoryTitle" placeholder="Category Title">
+
+    <div id="itemsContainer"></div>
+
+    <button class="add-btn" onclick="addItem()">+ Add Item</button>
+    <button style="background:#ED8936; margin-left:10px;" onclick="redoItem()">↺ Redo Last Item</button>
+
+    <br><br>
+    <button onclick="saveDebit()">Save Debit</button>
+</div>
+
+<!-- SUMMARY -->
+<div class="card">
+    <h3>Summary</h3>
+    <p>Total Credit: <b id="totalCredit">0</b></p>
+    <p>Total Debit: <b id="totalDebit">0</b></p>
+    <p>Balance: <b id="balance">0</b></p>
+
+    <button onclick="openPreview()">Generate Report (Preview First)</button>
+</div>
+
+<!-- PREVIEW MODAL -->
+<div id="previewModal" class="modal">
+    <div class="modal-content">
+        <h2>📄 Review Your Report</h2>
+
+        <label>Report Title</label>
+        <input id="reportTitle" value="Expense Report">
+
+        <h3>Credits</h3>
+        <div id="previewCredits"></div>
+
+        <h3>Debits</h3>
+        <div id="previewDebits"></div>
+
+        <label>Choose Format</label>
+        <select id="reportFormat">
+            <option value="pdf">PDF</option>
+            <option value="excel">Excel (.xlsx)</option>
+        </select>
+
+        <br><br>
+        <button onclick="downloadFinalReport()">Download</button>
+        <button style="background:red; margin-left:10px;" onclick="closePreview()">Cancel</button>
+    </div>
+</div>
+
+<!-- EDIT CREDIT MODAL -->
+<div id="editCreditModal" class="modal">
+    <div class="modal-content">
+        <h2>Edit Credit</h2>
+
+        <label>Name</label>
+        <input id="editCreditName">
+
+        <label>Date</label>
+        <input type="date" id="editCreditDate">
+
+        <label>Amount</label>
+        <input type="number" id="editCreditAmount">
+
+        <button onclick="updateCredit()">Update</button>
+        <button style="background:red; margin-left:10px;" onclick="closeEditModal()">Cancel</button>
+    </div>
+</div>
+
+<script>
+/* THEME SWITCH */
+function toggleTheme() { document.body.classList.toggle("dark"); }
+
+let credits = [];
+let debits = [];
+let editIndex = null;
+
+/* -------------------------
+   ADD / REDO DEBIT ITEM
+----------------------------- */
+function addItem() {
+    const block = document.createElement("div");
+    block.classList.add("item-block");
+
+    block.innerHTML = `
+        <input placeholder="Shop Name" class="shopName">
+        <input placeholder="Shop Location" class="shopLocation">
+        <input placeholder="Product" class="product">
+        <input type="number" placeholder="Quantity" class="quantity">
+        <input type="number" placeholder="Price" class="price">
+    `;
+
+    document.getElementById("itemsContainer").appendChild(block);
+}
+
+function redoItem() {
+    const container = document.getElementById("itemsContainer");
+    const blocks = container.querySelectorAll(".item-block");
+
+    if (blocks.length === 0) {
+        alert("No item to redo!");
+        return;
+    }
+
+    container.removeChild(blocks[blocks.length - 1]);
+}
+
+/* -------------------------
+   SAVE CREDIT
+----------------------------- */
+function saveCredit() {
+    let amount = parseFloat(document.getElementById("creditAmount").value);
+    if (!amount) return alert("Enter credit amount!");
+
+    credits.push({
+        name: document.getElementById("creditName").value,
+        date: document.getElementById("creditDate").value,
+        amount
+    });
+
+    document.getElementById("creditName").value = "";
+    document.getElementById("creditDate").value = "";
+    document.getElementById("creditAmount").value = "";
+
+    updateSummary();
+}
+
+/* -------------------------
+   EDIT CREDIT FUNCTIONS
+----------------------------- */
+function editCredit(index) {
+    editIndex = index;
+
+    document.getElementById("editCreditName").value = credits[index].name;
+    document.getElementById("editCreditDate").value = credits[index].date;
+    document.getElementById("editCreditAmount").value = credits[index].amount;
+
+    document.getElementById("editCreditModal").style.display = "block";
+}
+
+function closeEditModal() {
+    document.getElementById("editCreditModal").style.display = "none";
+}
+
+function updateCredit() {
+    credits[editIndex].name = document.getElementById("editCreditName").value;
+    credits[editIndex].date = document.getElementById("editCreditDate").value;
+    credits[editIndex].amount = parseFloat(document.getElementById("editCreditAmount").value);
+
+    closeEditModal();
+    updateSummary();
+}
+
+/* -------------------------
+   SAVE DEBIT CATEGORY
+----------------------------- */
+function saveDebit() {
+    let title = document.getElementById("categoryTitle").value;
+    let blocks = document.querySelectorAll("#itemsContainer .shopName");
+
+    if (!title || blocks.length === 0) return alert("Add category + items!");
+
+    let items = [];
+
+    document.querySelectorAll("#itemsContainer .item-block").forEach(block => {
+        items.push({
+            shopName: block.querySelector(".shopName").value,
+            shopLocation: block.querySelector(".shopLocation").value,
+            product: block.querySelector(".product").value,
+            quantity: parseFloat(block.querySelector(".quantity").value),
+            price: parseFloat(block.querySelector(".price").value)
+        });
+    });
+
+    debits.push({ title, items });
+
+    // Clear items after saving
+    document.getElementById("itemsContainer").innerHTML = "";
+
+    updateSummary();
+}
+
+/* -------------------------
+   UPDATE SUMMARY
+----------------------------- */
+function updateSummary() {
+    let totalCredit = credits.reduce((s, c) => s + c.amount, 0);
+
+    let totalDebit = debits.reduce((d, cat) =>
+        d + cat.items.reduce((i, x) => i + (x.quantity * x.price), 0)
+    , 0);
+
+    document.getElementById("totalCredit").innerText = totalCredit;
+    document.getElementById("totalDebit").innerText = totalDebit;
+    document.getElementById("balance").innerText = totalCredit - totalDebit;
+}
+
+/* -------------------------
+   PREVIEW MODAL
+----------------------------- */
+function openPreview() {
+    document.getElementById("previewCredits").innerHTML = credits.map((c, i) =>
+        `<p>${c.name} | ${c.date} | <b>${c.amount}</b>
+        <button class="edit-btn" onclick="editCredit(${i})">Edit</button></p>`
+    ).join("");
+
+    let html = "";
+    debits.forEach(d => {
+        html += `<h4>${d.title}</h4>`;
+        d.items.forEach(i => {
+            html += `<p>${i.shopName} | ${i.product} | Qty: ${i.quantity} | Price: ${i.price}</p>`;
+        });
+    });
+
+    document.getElementById("previewDebits").innerHTML = html;
+
+    document.getElementById("previewModal").style.display = "block";
+}
+
+function closePreview() {
+    document.getElementById("previewModal").style.display = "none";
+}
+
+/* -------------------------
+   FINAL DOWNLOAD
+----------------------------- */
+function downloadFinalReport() {
+    const format = document.getElementById("reportFormat").value;
+    const title = document.getElementById("reportTitle").value;
+
+    if (format === "pdf") generatePDF(title);
+    else generateExcel(title);
+
+    closePreview();
+}
+
+/* -------------------------
+   PDF GENERATION
+----------------------------- */
+function generatePDF(title) {
+    const { jsPDF } = window.jspdf;
+    let pdf = new jsPDF();
+
+    let y = 10;
+    pdf.text(title, 10, y); y += 10;
+
+    pdf.text("Credits:", 10, y); y += 8;
+    credits.forEach(c => {
+        pdf.text(`${c.name} | ${c.date} | Amount: ${c.amount}`, 10, y);
+        y += 6;
+    });
+
+    y += 5;
+    pdf.text("Debits:", 10, y); y += 8;
+
+    debits.forEach(d => {
+        pdf.text(`Category: ${d.title}`, 10, y);
+        y += 7;
+        d.items.forEach(i => {
+            pdf.text(
+                `${i.shopName} | ${i.product} | Qty: ${i.quantity} | Price: ${i.price}`,
+                10, y
+            );
+            y += 6;
+        });
+        y += 4;
+    });
+
+    pdf.save(`${title}.pdf`);
+}
+
+/* -------------------------
+   EXCEL GENERATION
+----------------------------- */
+function generateExcel(title) {
+    let sheet = [];
+
+    sheet.push([title]);
+    sheet.push([]);
+    sheet.push(["Credits"]);
+    sheet.push(["Name", "Date", "Amount"]);
+
+    credits.forEach(c => sheet.push([c.name, c.date, c.amount]));
+
+    sheet.push([]);
+    sheet.push(["Debits"]);
+
+    debits.forEach(d => {
+        sheet.push(["Category:", d.title]);
+        sheet.push(["Shop", "Location", "Product", "Qty", "Price"]);
+
+        d.items.forEach(i => sheet.push([
+            i.shopName, i.shopLocation, i.product, i.quantity, i.price
+        ]));
+
+        sheet.push([]);
+    });
+
+    let wb = XLSX.utils.book_new();
+    let ws = XLSX.utils.aoa_to_sheet(sheet);
+    XLSX.utils.book_append_sheet(wb, ws, "Report");
+
+    XLSX.writeFile(wb, `${title}.xlsx`);
+}
+</script>
+
+</body>
+  </html>
+  
